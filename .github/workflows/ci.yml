@@ -45,7 +45,11 @@ jobs:
 
       - name: Entry-point smoke test
         run: |
-          vault-get >/dev/null 2>&1; test $? -ne 0   # usage error, no vault needed
+          # Actions runs steps with `bash -e`: a bare expected-failure command
+          # would abort the step before the assertion. Negation keeps the
+          # check without tripping errexit (and still fails if vault-get
+          # unexpectedly succeeds).
+          ! vault-get >/dev/null 2>&1   # usage error expected; no vault needed
           vw-rotate --help >/dev/null
           echo 'entry points OK'
 
