@@ -1,0 +1,11 @@
+{
+  "name": "vaultwarden-toolkit-release-tools",
+  "private": true,
+  "license": "MIT",
+  "description": "Release tooling only (semantic-release). The toolkit itself is Python + bash; this file exists solely to pin release dependencies.",
+  "devDependencies": {
+    "semantic-release": "25.0.9",
+    "@semantic-release/exec": "7.1.0",
+    "@semantic-release/git": "11.0.1"
+  }
+}

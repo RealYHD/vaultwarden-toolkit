@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# vault-bw — run a Bitwarden CLI command against a Vaultwarden vault.
+# Usage: vault-bw <bw args...>   e.g.  vault-bw list items
+# Unlocks automatically (reads the master password from the credentials file,
+# never prints it).
+set -euo pipefail
+
+CREDS="${VAULT_BW_CREDS:-$HOME/.secrets/murphy/vaultwarden/murphy-agent.json}"
+if [[ ! -f "$CREDS" ]]; then
+  echo "vault-bw: missing credentials file $CREDS" >&2
+  exit 1
+fi
+
+STATUS="$(bw status 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status","unauthenticated"))' 2>/dev/null || echo unauthenticated)"
+
+if [[ "$STATUS" == "unauthenticated" ]]; then
+  # Re-login with the API key (client_id:client_secret) via PTY, since bw prompts interactively.
+  python3 - "$CREDS" <<'PY'
+import json, os, pty, select, sys, time
+creds = json.load(open(sys.argv[1]))
+client_id = os.environ.get("VAULT_BW_CLIENT_ID") or creds.get("client_id", "")
+if not client_id:
+    print("vault-bw: client_id not configured (set VAULT_BW_CLIENT_ID or add 'client_id' to the credentials JSON)", file=sys.stderr)
+    sys.exit(1)
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("bw", ["bw", "login", "--apikey", "--raw"])
+buf = b""; sent = [False, False]; deadline = time.time() + 60
+while time.time() < deadline:
+    r, _, _ = select.select([fd], [], [], 0.5)
+    if not r: continue
+    try: chunk = os.read(fd, 4096)
+    except OSError: break
+    if not chunk: break
+    buf += chunk
+    text = buf.decode(errors="replace")
+    if "client_id" in text and not sent[0]:
+        os.write(fd, (client_id + "\n").encode()); sent[0] = True
+    elif "client_secret" in text and not sent[1]:
+        os.write(fd, (creds["api_key"] + "\n").encode()); sent[1] = True
+    if sent[0] and sent[1]:
+        try:
+            while True:
+                r, _, _ = select.select([fd], [], [], 0.3)
+                if not r: break
+                c = os.read(fd, 4096)
+                if not c: break
+                buf += c
+        except OSError: pass
+        break
+os.waitpid(pid, 0)
+PY
+  STATUS="$(bw status 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status","unauthenticated"))' 2>/dev/null || echo unauthenticated)"
+fi
+
+if [[ "$STATUS" == "locked" ]]; then
+  PWFILE="$(mktemp)"; chmod 600 "$PWFILE"
+  trap 'rm -f "$PWFILE"' EXIT
+  python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['password'])" "$CREDS" > "$PWFILE"
+  BW_SESSION="$(bw unlock --passwordfile "$PWFILE" --raw)"
+  export BW_SESSION
+fi
+
+bw "$@"

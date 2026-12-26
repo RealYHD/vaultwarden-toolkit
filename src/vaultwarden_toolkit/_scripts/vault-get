@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# vault-get — fetch a secret value from a Vaultwarden org vault.
+#
+# Usage:  vault-get <relative-path>
+#         e.g.  vault-get services/example.token
+#
+# The item name in the vault is the secret's logical path.
+# Prints the item's notes (the secret value) to stdout; exits 1 if not found.
+# Values never appear in this script — they are fetched at runtime only.
+set -euo pipefail
+
+NAME="${1:?usage: vault-get <relative-path>}"
+
+ITEMS="$(vault-bw list items 2>/dev/null)" || {
+  echo "vault-get: vault-bw failed (login/sync problem?)" >&2
+  exit 1
+}
+
+ID="$(printf '%s' "$ITEMS" | jq -r --arg n "$NAME" '[.[] | select(.name == $n) | .id][0] // empty')"
+if [[ -z "$ID" ]]; then
+  echo "vault-get: no vault item named '$NAME'" >&2
+  exit 1
+fi
+
+vault-bw get item "$ID" 2>/dev/null | jq -r '.notes // empty'
